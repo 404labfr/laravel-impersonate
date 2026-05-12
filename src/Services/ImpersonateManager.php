@@ -113,12 +113,8 @@ class ImpersonateManager
 
         try {
             $currentGuard = $this->getCurrentAuthGuardName();
-            session()->put($this->getSessionKey(), $from->getAuthIdentifier());
-            session()->put($this->getSessionGuard(), $currentGuard);
-            session()->put($this->getSessionGuardUsing(), $guardName);
-
-            $this->app['auth']->guard($currentGuard)->quietLogout();
-            $this->app['auth']->guard($guardName)->quietLogin($to);
+            $this->addAuthToStack($from, $guardName ?? $currentGuard);
+            $this->impersonate($from, $to, $guardName);
 
         } catch (\Exception $e) {
             unset($e);
@@ -130,18 +126,46 @@ class ImpersonateManager
         return true;
     }
 
+    protected function impersonate($from, $to, $guardName = null)
+    {
+        $currentGuard = $this->getCurrentAuthGuardName();
+        $guardName ??= $currentGuard;
+        session()->put($this->getSessionKey(), $from->getAuthIdentifier());
+        session()->put($this->getSessionGuard(), $currentGuard);
+        session()->put($this->getSessionGuardUsing(), $guardName);
+
+        $this->app['auth']->guard($currentGuard)->quietLogout();
+        $this->app['auth']->guard($guardName)->quietLogin($to);
+    }
+
     public function leave(): bool
     {
         try {
+            $guard = $this->getCurrentAuthGuardName() ?? $this->getDefaultSessionGuard();
             $impersonated = $this->app['auth']->guard($this->getImpersonatorGuardUsingName())->user();
-            $impersonator = $this->findUserById($this->getImpersonatorId(), $this->getImpersonatorGuardName());
+
+            $impersonator_id = $this->popGuardAuthStack($guard);
+            $next_id = $this->peekGuardAuthStack($guard);
+
+            if ($impersonator_id !== null) {
+                $impersonator = $this->findUserById($impersonator_id, $this->getImpersonatorGuardName());
+            } else {
+                $impersonator = $this->findUserById($this->getImpersonatorId(), $this->getImpersonatorGuardName());
+            }
+
+            if ($next_id !== null) {
+                $next = $this->findUserById($next_id, $this->getImpersonatorGuardName());
+                $this->impersonate($next, $impersonator, $guard);
+
+            }
 
             $this->app['auth']->guard($this->getCurrentAuthGuardName())->quietLogout();
             $this->app['auth']->guard($this->getImpersonatorGuardName())->quietLogin($impersonator);
 
             $this->extractAuthCookieFromSession();
-
-            $this->clear();
+            if ($next_id === null) {
+                $this->clear();
+            }
 
         } catch (\Exception $e) {
             unset($e);
@@ -158,6 +182,29 @@ class ImpersonateManager
         session()->forget($this->getSessionKey());
         session()->forget($this->getSessionGuard());
         session()->forget($this->getSessionGuardUsing());
+    }
+
+    /**
+     * The depth level of the impersonation session
+     * @return int
+     */
+    public function depth(?string $guardName = null): int
+    {
+        $guardName ??= $this->getImpersonatorGuardName();
+        $stack = $this->stack($guardName);
+        return count($stack);
+    }
+
+    public function stack(?string $guardName = null): array
+    {
+        $guardName ??= head($this->getCurrentAuthGuardName() ?? [$this->getDefaultSessionGuard()]);
+        $stack = session($this->getSessionAuthStackForGuard($guardName));
+        if (!is_array($stack)) {
+            //stack isn't valid, initialize a new stack
+            $stack = [];
+            session()->put($this->getSessionAuthStackForGuard($guardName), $stack);
+        }
+        return $stack;
     }
 
     public function getSessionKey(): string
@@ -178,6 +225,16 @@ class ImpersonateManager
     public function getDefaultSessionGuard(): string
     {
         return config('laravel-impersonate.default_impersonator_guard');
+    }
+
+    public function getSessionAuthStack(): string
+    {
+        return config('laravel-impersonate.session_auth_stack', 'session_auth_stack');
+    }
+
+    protected function getSessionAuthStackForGuard(string $guardName): string
+    {
+        return str($this->getSessionAuthStack())->finish('.')->append($guardName)->toString();
     }
 
     public function getTakeRedirectTo(): string
@@ -210,7 +267,7 @@ class ImpersonateManager
     }
 
     /**
-     * @return array|null
+     * @return string|null
      */
     public function getCurrentAuthGuardName()
     {
@@ -263,4 +320,61 @@ class ImpersonateManager
                 return strpos($key, $search) !== false;
             });
     }
+
+    protected function hasRememberCookie(): bool
+    {
+        $cookie = $this->findByKeyInArray($this->app['request']->cookies->all(), static::REMEMBER_PREFIX);
+        $key = $cookie->keys()->first();
+        $val = $cookie->values()->first();
+
+        return $key && $val;
+    }
+
+    /**
+     * @param \Illuminate\Contracts\Auth\Authenticatable $auth
+     * @param string|null                         $guardName
+     * @return bool
+     */
+    protected function addAuthToStack($auth, $guardName): bool
+    {
+        $guardName ??= head($this->getCurrentAuthGuardName() ?? [$this->getDefaultSessionGuard()]);
+        $stack = $this->stack($guardName);
+
+        $exists = in_array($auth->getAuthIdentifier(), $stack, true);
+        if ($exists) {
+            return false;
+        }
+
+        $stack[] = $auth->getAuthIdentifier();
+
+        $this->persistGuardAuthStack($guardName, $stack);
+        return true;
+    }
+
+    protected function popGuardAuthStack(string $guardName): ?string
+    {
+        $stack = $this->stack($guardName);
+        if (empty($stack)) {
+            return null;
+        }
+
+        $authIdentifier = array_pop($stack);
+        $this->persistGuardAuthStack($guardName, $stack);
+        return $authIdentifier;
+    }
+
+    protected function peekGuardAuthStack(string $guardName): ?string
+    {
+        $stack = $this->stack($guardName);
+        return empty($stack) ? null : end($stack);
+    }
+
+    protected function persistGuardAuthStack(string $guardName, array $stack): void
+    {
+        session()->put(
+            $this->getSessionAuthStackForGuard($guardName),
+            $stack
+        );
+    }
+
 }

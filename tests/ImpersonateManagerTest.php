@@ -214,4 +214,37 @@ class ImpersonateManagerTest extends TestCase
         $this->assertEquals($cookie->getName(), $response->headers->getCookies()[0]->getName());
         $this->assertEquals($cookie->getValue(), $response->headers->getCookies()[0]->getValue());
     }
+
+    /** @test */
+    public function it_adds_auth_identifier_to_auth_stack()
+    {
+        $this->app['auth']->loginUsingId('superadmin@test.rocks');
+        $this->assertTrue($this->app['auth']->check());
+        $this->manager->take($this->app['auth']->user(), $this->manager->findUserById('admin@test.rocks'));
+        $this->assertEquals(1, $this->manager->depth('web'));
+        $this->manager->take($this->app['auth']->user(), $this->manager->findUserById('user@test.rocks'));
+        $this->assertEquals(2, $this->manager->depth('web'));
+    }
+
+    /** @test */
+    public function it_pops_auth_stack_during_leave()
+    {
+        $this->app['auth']->loginUsingId('superadmin@test.rocks');
+        $this->assertTrue($this->app['auth']->check());
+        $this->manager->take($this->app['auth']->user(), $this->manager->findUserById('admin@test.rocks'));
+        $this->manager->take($this->app['auth']->user(), $this->manager->findUserById('user@test.rocks'));
+        $this->assertTrue($this->manager->isImpersonating());
+        $this->assertEquals(2, $this->manager->depth('web'));
+
+        $this->manager->leave();
+        $this->assertTrue($this->manager->isImpersonating());
+        $this->assertEquals('admin@test.rocks', $this->app['auth']->user()->getAuthIdentifier());
+        $this->assertEquals(1, $this->manager->depth('web'));
+
+        $this->manager->leave();
+        $this->assertFalse($this->manager->isImpersonating());
+        $this->assertEquals('superadmin@test.rocks', $this->app['auth']->user()->getAuthIdentifier());
+        $this->assertEquals(0, $this->manager->depth('web'));
+
+    }
 }
