@@ -23,6 +23,11 @@ return [
     'default_impersonator_guard' => 'web',
 
     /**
+     * The session key used to store the stack of authenticated accounts the user has authenticated between keyed by guard
+     */
+    'session_auth_stack' => 'impersonator_stack',
+
+    /**
      * The URI to redirect after taking an impersonation.
      *
      * Only used in the built-in controller.
