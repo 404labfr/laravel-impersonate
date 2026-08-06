@@ -15,11 +15,11 @@ class ImpersonateController extends Controller
     /**
      * ImpersonateController constructor.
      */
-    public function __construct()
+    public function __construct(Request $request)
     {
         $this->manager = app()->make(ImpersonateManager::class);
-        
-        $guard = $this->manager->getDefaultSessionGuard();
+
+        $guard = $request->route('guardName') ?? $this->manager->getDefaultSessionGuard();
         $this->middleware('auth:' . $guard)->only('take');
     }
 
