@@ -247,8 +247,8 @@ class ImpersonateManager
             return;
         }
 
-        $this->app['cookie']->queue($session[0], $session[1]);
-        session()->forget($session);
+        $this->app['cookie']->queue($this->app['cookie']->forever($session[0], $session[1]));
+        session()->forget(static::REMEMBER_PREFIX);
     }
 
     /**

@@ -21,7 +21,8 @@ class SessionGuard extends BaseSessionGuard
     }
 
     /**
-     * Logout the user without updating remember_token
+     * Logout the user without updating remember_token,
+     * without clearing the "remember me" cookie
      * and without firing the Logout event.
      *
      * @param   void
@@ -29,7 +30,7 @@ class SessionGuard extends BaseSessionGuard
      */
     public function quietLogout()
     {
-        $this->clearUserDataFromStorage();
+        $this->session->remove($this->getName());
 
         $this->user = null;
 
