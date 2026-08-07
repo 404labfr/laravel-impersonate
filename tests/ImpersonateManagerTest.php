@@ -184,6 +184,56 @@ class ImpersonateManagerTest extends TestCase
         $this->assertEquals('other_users', $this->manager->getImpersonator()->getTable());
     }
 
+    /** @test */
+    public function it_keeps_the_impersonator_remember_me_cookie_when_taking()
+    {
+        $recallerName = $this->loginImpersonatorWithRememberMe();
+        $this->app['cookie']->unqueue($recallerName);
+
+        $this->manager->take($this->app['auth']->user(), $this->manager->findUserById('user@test.rocks'));
+
+        $this->assertNull($this->queuedCookie($recallerName));
+    }
+
+    /** @test */
+    public function it_keeps_the_impersonator_remember_me_cookie_persistent_when_leaving()
+    {
+        $recallerName = $this->loginImpersonatorWithRememberMe();
+
+        $this->manager->take($this->app['auth']->user(), $this->manager->findUserById('user@test.rocks'));
+        $this->manager->leave();
+
+        $this->assertGreaterThan(time(), $this->queuedCookie($recallerName)->getExpiresTime());
+    }
+
+    /**
+     * Log the impersonator in with "remember me" and hand the resulting
+     * recaller cookie back to the request, as a browser would.
+     *
+     * @return  string
+     */
+    protected function loginImpersonatorWithRememberMe()
+    {
+        $this->app['auth']->guard($this->firstGuard)->loginUsingId('admin@test.rocks', true);
+
+        $recallerName = $this->app['auth']->guard($this->firstGuard)->getRecallerName();
+        $this->app['request']->cookies->set($recallerName, $this->queuedCookie($recallerName)->getValue());
+
+        return $recallerName;
+    }
+
+    /**
+     * @param   string $name
+     * @return  \Symfony\Component\HttpFoundation\Cookie|null
+     */
+    protected function queuedCookie($name)
+    {
+        return collect($this->app['cookie']->getQueuedCookies())
+            ->first(function ($cookie) use ($name) {
+                return $cookie->getName() === $name;
+            });
+    }
+
     public function it_renames_the_remember_web_cookie_when_taking_and_reverts_the_change_when_leaving()
     {
         app('router')->get('/cookie', function () {
