@@ -129,9 +129,20 @@ class ImpersonateServiceProvider extends \Illuminate\Support\ServiceProvider
         $auth = $this->app['auth'];
 
         $auth->extend('session', function (Application $app, $name, array $config) use ($auth) {
-            $provider = $auth->createUserProvider($config['provider']);
+            $provider = $auth->createUserProvider($config['provider'] ?? null);
 
-            $guard = new SessionGuard($name, $provider, $app['session.store']);
+            // Mirror AuthManager::createSessionDriver(). Laravel versions whose guard
+            // does not accept the trailing arguments yet simply ignore them.
+            $guard = new SessionGuard(
+                $name,
+                $provider,
+                $app['session.store'],
+                null,
+                null,
+                $app['config']->get('hashing.rehash_on_login', true),
+                $app['config']->get('auth.timebox_duration', 200000),
+                $app['config']->get('app.key')
+            );
 
             if (method_exists($guard, 'setCookieJar')) {
                 $guard->setCookieJar($app['cookie']);
@@ -143,6 +154,10 @@ class ImpersonateServiceProvider extends \Illuminate\Support\ServiceProvider
 
             if (method_exists($guard, 'setRequest')) {
                 $guard->setRequest($app->refresh('request', $guard, 'setRequest'));
+            }
+
+            if (isset($config['remember']) && method_exists($guard, 'setRememberDuration')) {
+                $guard->setRememberDuration($config['remember']);
             }
 
             return $guard;
